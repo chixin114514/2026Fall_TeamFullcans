@@ -43,5 +43,5 @@ if [[ $which == orbslam || $which == both ]]; then
 fi
 if [[ $which == kimera || $which == both ]]; then
   run kimera
-  mkdir -p "$OUT/kimera" && cp output/kimera/traj_vio.csv output/kimera/StatisticsVIO.csv "$OUT/kimera/"
+  mkdir -p "$OUT/kimera" && cp output/kimera/{traj_vio,StatisticsVIO,output_frontend_stats}.csv "$OUT/kimera/"
 fi

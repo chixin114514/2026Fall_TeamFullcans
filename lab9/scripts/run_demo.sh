@@ -20,6 +20,13 @@ DS=$HOME/datasets/vnav
 die() { printf '\033[1;31merror: %s\033[0m\n' "$*" >&2; exit 1; }
 [[ -r /dev/tty ]] && { : </dev/tty; } 2>/dev/null || die "needs an interactive terminal"
 [[ -S /tmp/.X11-unix/X${DISPLAY#:} ]] || die "X socket /tmp/.X11-unix/X${DISPLAY#:} missing (DISPLAY=$DISPLAY)"
+# On a native Linux host the X server checks access (WSLg did not); root in this container and
+# in the SLAM containers is refused until the desktop user allows it on the HOST.
+if ! xhost >/dev/null 2>&1; then
+  die "X server on $DISPLAY refuses this container (Authorization required).
+       On the host desktop (not in this container) run once per login:
+           xhost +si:localuser:root"
+fi
 
 N=0
 # item TITLE DESCRIPTION... ; returns 0 = start, 1 = skip
@@ -83,7 +90,7 @@ printf '\033[1mLab 9 演示\033[0m  DISPLAY=%s  数据集 EuRoC MH_01_easy\n' "$
 echo "每一项开始前暂停（Enter 开始，s 跳过，q 退出）；运行中按 Enter 直接结束当前项。"
 
 # ---------------------------------------------------------------- D1
-if item "D1 Spy game（个人）" "从题目 spy 图读出的块稀疏模式，脚本做符号消元得到的答案（报告 §1.1）。"; then
+if item "D1 Spy game（个人）" "从题目 spy 图读出的块稀疏模式，脚本做符号消元得到的答案（报告 §2.1）。"; then
   python3 - <<'EOF'
 import json
 a = json.load(open("results/d1/answers.json"))
