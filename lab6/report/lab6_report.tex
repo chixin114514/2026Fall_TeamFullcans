@@ -2,14 +2,13 @@
 \usepackage[a4paper,left=22mm,right=22mm,bottom=22mm,top=22mm]{geometry}
 \usepackage{fontspec}
 \usepackage[british]{babel}
-\usepackage{amsmath,amssymb,graphicx,booktabs,array,tabularx,fancyhdr}
+\usepackage{amsmath,amssymb,graphicx,booktabs,fancyhdr}
 \usepackage[square,comma,numbers,sort&compress]{natbib}
 \usepackage[hidelinks]{hyperref}
-\usepackage{caption,subcaption}
+\usepackage{caption}
 \usepackage{float}
 \usepackage{placeins}
 \usepackage{microtype}
-\usepackage{xcolor}
 \usepackage{algorithm}
 \usepackage{algpseudocode}
 \graphicspath{{figures/}}
@@ -17,10 +16,10 @@
 \setlength{\parindent}{0em}
 \setlength{\parskip}{0.4em}
 \setlength{\headheight}{14pt}
-\renewcommand{\topfraction}{0.9}
-\renewcommand{\textfraction}{0.07}
-\renewcommand{\floatpagefraction}{0.8}
-\renewcommand{\bottomfraction}{0.8}
+\renewcommand{\topfraction}{0.95}
+\renewcommand{\textfraction}{0.04}
+\renewcommand{\floatpagefraction}{0.88}
+\renewcommand{\bottomfraction}{0.9}
 \setcounter{topnumber}{3}
 \setcounter{bottomnumber}{3}
 \setcounter{totalnumber}{5}
@@ -30,131 +29,168 @@
 \fancyfoot{}
 \fancyfoot[C]{\thepage}
 \renewcommand{\headrulewidth}{0pt}
-\renewcommand{\abstractname}{Summary}
-\newcommand{\studentname}{Team Fullcans}
-\DeclareRobustCommand{\code}[1]{\begingroup\ttfamily\codebreaks#1\endgroup}
-\newcommand{\codebreaks}{\renewcommand{\_}{\textunderscore\allowbreak}}
+\newcommand{\studentname}{Xie Boyang}
+\newcommand{\studentnumber}{24020036030}
+\newcommand{\labgroup}{Team Fullcans}
 \newcommand{\skewm}[1]{[#1]_{\times}}
 \setlength{\emergencystretch}{3em}
 \title{Lab 6 Report\\[0.3em]\large Minimal solvers, RANSAC and frame-to-frame motion estimation}
-\author{\studentname}
-\date{Report date: 10 November 2026}
+\author{\small Name: \studentname\\[0.4em]\small Student Number: \studentnumber\\[0.4em]\small Group: \labgroup\\[0.4em]\small Code: \url{https://github.com/chixin114514/2026Fall_TeamFullcans/tree/main/lab6}}
+\date{}
 \hypersetup{pdftitle={Lab 6 Report: Two-view geometry and motion estimation}}
 
 \begin{document}
+\renewcommand{\abstractname}{Summary}
 \maketitle
 
 \begin{abstract}
-Frame-to-frame motion estimation must recover the camera pose from feature matches
-that contain outliers. We derive the minimal solvers behind this task, Nist\'er's
-five-point algorithm and a two-point solver for known rotation, together with the
-RANSAC iteration counts they imply. We then evaluate four solvers inside RANSAC on all
-3\,887 consecutive frame pairs of a simulated office flight. A sub-pixel inlier
-threshold of 0.1\,px brings the five-point solver to a median rotation error of
-0.034$^\circ$, ten times lower than at 1\,px. Prior information gives the largest
-further gain. A known rotation lowers the median translation-direction error from
-0.066 to 0.020 at 0.39\,ms per frame, and depth lets Arun's 3D--3D method reach
-0.019$^\circ$ and 1.7\,mm. Without RANSAC, the same matches give rotation errors of
-0.6--14$^\circ$.
+A camera on a drone can estimate its own motion by matching points between two
+images, but some matches are wrong. We explain two solvers that need very few
+matches, Nist\'er's 5-point algorithm and a 2-point solver for a known camera
+rotation. We then compare four estimators on a simulated office flight. Each runs
+inside RANSAC, a method that rejects wrong matches, and all four meet the accuracy
+targets of the lab. With a strict limit of 0.1\,px for accepting a match, the 5-point
+estimator has a median rotation error of 0.034$^\circ$. Extra information improves both
+accuracy and speed. A known rotation lowers the median error of the translation
+direction from 0.066 to 0.020 and the estimation time from 85\,ms to 0.39\,ms.
+Depth images let Arun's method reach median errors of 0.019$^\circ$ in rotation and
+1.7\,mm in translation. Without RANSAC, the median rotation error rises to between
+0.6$^\circ$ and 14$^\circ$.
 \end{abstract}
+
+\section{Introduction}
+
+A robot can estimate its motion by comparing consecutive camera images. The motion
+between two images is the \emph{relative pose}, made of a rotation $R$ and a
+translation $t$. It is computed from \emph{feature matches}, which are pairs of image
+points that show the same 3D point. Wrong matches are called \emph{outliers} and
+correct ones \emph{inliers}.
+
+RANSAC (random sample consensus)~\cite{fischler1981random} deals with outliers. It
+repeatedly draws a small random set of matches, computes a pose from it, and counts
+the matches that agree with this pose. The pose with the most support wins, and its
+supporting matches form the \emph{consensus set}. A \emph{minimal solver} uses the
+smallest number of matches that can determine the pose. A small sample is more likely
+to be free of outliers, so RANSAC needs fewer attempts.
+
+\textit{My responsibility: Deliverable~5, 3D--3D motion estimation with Arun's
+algorithm} (Section~\ref{sec:d5}). The core topics are depth back-projection, which
+turns a pixel and its depth into a 3D point, 3D point clouds, and rigid-body
+registration with SVD (singular value decomposition), which finds the rotation and
+translation that align two sets of 3D points.
 
 \section{Individual work}
 
 \paragraph{Notation.}
-Two calibrated views are taken at times $t_1$ and $t_2$. A correspondence is a pair of
-unit bearing vectors $(f_1, f_2)$ that point to the same 3D point from the two camera
-centres. The relative pose $(R, t)$ maps coordinates in frame 2 to frame 1,
-$p_1 = R p_2 + t$: $R$ rotates frame 2 into frame 1, and $t$ is the centre of camera 2
-expressed in frame 1. Since $\lambda_1 f_1 = \lambda_2 R f_2 + t$, the vectors $f_1$,
-$R f_2$ and $t$ are coplanar, which gives the epipolar constraint
+A calibrated camera, one with known focal length, image centre and lens distortion,
+takes two images at times $t_1$ and $t_2$. Each image point then gives a
+\emph{bearing vector}, a unit vector from the camera centre towards the 3D point. A
+\emph{correspondence} is a pair $(f_1, f_2)$ of bearing vectors to the same point.
+The relative pose $(R, t)$ converts coordinates in camera frame 2 to frame 1,
+$p_1 = R p_2 + t$, so $t$ is the position of camera 2 seen from camera 1. With
+$\lambda_1$ and $\lambda_2$ the distances from the two cameras to the point,
+$\lambda_1 f_1 = \lambda_2 R f_2 + t$. The vectors $f_1$, $R f_2$ and $t$ therefore
+lie in one plane, which gives the \emph{epipolar constraint}
 \begin{equation}
   f_1^\top E f_2 = 0, \qquad E = \skewm{t} R .
   \label{eq:epipolar}
 \end{equation}
-OpenGV~\cite{kneip2014opengv}, used in the team part, follows the same convention.
+Here $E$ is the \emph{essential matrix} and $\skewm{t}$ is the matrix that satisfies
+$\skewm{t} v = t \times v$. OpenGV~\cite{kneip2014opengv}, the library used in the
+team part, follows the same convention.
 
-\subsection{Deliverable 1: Nist\'er's five-point algorithm}
+\subsection{Deliverable 1: Nist\'er's 5-point algorithm}
 
 \paragraph{1. Computational steps.}
 Nist\'er's solver~\cite{nister2003efficient} takes five correspondences and returns
-every essential matrix consistent with them, at most ten, each with its pose $(R, t)$
-up to scale.
+up to ten essential matrices that fit them. Each one gives a pose $(R, t)$ up to
+scale, meaning that only the direction of $t$ is known.
 \begin{enumerate}
-  \item \emph{Null space of the linear constraints.} With $E$ stored row by row as
-    $\tilde E \in \mathbb{R}^9$, each correspondence turns \eqref{eq:epipolar} into
-    $(f_1 \otimes f_2)^\top \tilde E = 0$. Five correspondences give a $5\times 9$
-    matrix with a four-dimensional null space. Its basis $X, Y, Z, W$ (from QR or SVD)
-    parametrises every candidate as $E = xX + yY + zZ + W$.
-  \item \emph{Cubic constraints.} A valid essential matrix has two equal singular
-    values and one zero singular value, which is equivalent to
+  \item \emph{Linear constraints.} Write the nine entries of $E$, row by row, as a
+    vector $\tilde E$. Each correspondence turns \eqref{eq:epipolar} into the linear
+    equation $(f_1 \otimes f_2)^\top \tilde E = 0$, where the Kronecker product
+    $\otimes$ lists all products of an entry of $f_1$ with an entry of $f_2$. The
+    resulting $5\times 9$ system has a four-dimensional space of solutions (its null
+    space). With a basis $X, Y, Z, W$ of this space, found by QR or SVD,
+    every candidate is $E = xX + yY + zZ + W$.
+  \item \emph{Cubic constraints.} An essential matrix has two equal singular values
+    and one zero singular value. This is equivalent to
     \begin{equation}
       \det E = 0, \qquad 2EE^\top E - \operatorname{tr}(EE^\top)E = 0 .
       \label{eq:cubic}
     \end{equation}
-    Substituting the parametrisation gives ten cubic equations in $(x,y,z)$, written
-    as a $10\times 20$ matrix over the 20 monomials of degree at most 3.
-  \item \emph{Gauss--Jordan elimination.} Eliminating this matrix with a suitable
-    monomial order leaves rows that Nist\'er combines into three polynomials
-    $\langle k\rangle$, $\langle l\rangle$ and $\langle m\rangle$. Together they form a
-    $3\times 3$ matrix $B(z)$, polynomial in $z$, with $B(z)\,[x\ y\ 1]^\top = 0$.
-  \item \emph{Tenth-degree polynomial.} A non-trivial solution requires
-    $\det B(z) = 0$, a univariate polynomial of degree 10. Its real roots are
-    bracketed with a Sturm sequence and refined by bisection or Newton steps.
+    Inserting the expression for $E$ gives ten cubic equations in $(x,y,z)$. Their
+    coefficients form a $10\times 20$ matrix, with one column for each of the 20
+    terms of degree at most 3.
+  \item \emph{Gauss--Jordan elimination.} Row reduction, with the terms in a suitable
+    order, leaves rows that Nist\'er combines into three equations
+    $B(z)\,[x\ y\ 1]^\top = 0$. The entries of the $3\times 3$ matrix $B(z)$ are
+    polynomials in $z$.
+  \item \emph{Tenth-degree polynomial.} A solution requires $\det B(z) = 0$, a
+    polynomial of degree 10 in $z$ alone. A Sturm sequence, which counts the real
+    roots inside an interval, separates the real roots. Bisection or Newton steps then
+    refine them.
   \item \emph{Back-substitution.} For each real root $z$, the null vector of $B(z)$
-    gives $(x, y)$, and hence $E = xX + yY + zZ + W$.
-  \item \emph{Pose recovery.} The SVD $E = U\operatorname{diag}(1,1,0)V^\top$ gives
-    $t \propto \pm u_3$ and $R \in \{UDV^\top, UD^\top V^\top\}$ with
+    gives $(x, y)$ and therefore $E$.
+  \item \emph{Pose recovery.} The SVD $E = U\operatorname{diag}(1,1,0)V^\top$, with
+    $U$ and $V$ chosen as rotations, gives $t = \pm u_3$, the last column of $U$, and
+    $R \in \{UDV^\top, UD^\top V^\top\}$ with
     $D = \bigl[\begin{smallmatrix}0&1&0\\-1&0&0\\0&0&1\end{smallmatrix}\bigr]$.
-    Of these four poses, the cheirality test keeps the one that places a
-    triangulated point in front of both cameras.
-  \item \emph{Selection.} The remaining hypotheses, one per real root, are scored on
-    further correspondences, and RANSAC keeps the pose with the largest consensus set.
+    The \emph{cheirality test} keeps the one of these four poses that places the
+    reconstructed 3D point in front of both cameras.
+  \item \emph{Selection.} The poses from all real roots are checked against further
+    correspondences. RANSAC keeps the pose with the largest consensus set.
 \end{enumerate}
 
 \paragraph{2. Degeneracies.}
-The five-point solver handles a planar scene, which defeats the linear methods. With
-coplanar points the $N\times 9$ system of the eight-point algorithm loses rank. The
-five-point solver enforces \eqref{eq:cubic} and still returns a finite solution set
-containing the true pose~\cite{nister2003efficient}. Three configurations remain
-degenerate for any two-view method:
+Yes, the algorithm has \emph{degeneracies}: arrangements of points or cameras for
+which the data do not determine a single answer. A flat scene is a mild case. It
+breaks the linear 8-point method~\cite{longuethiggins1981computer}, whose $N\times 9$
+system loses rank, while the 5-point solver still returns a finite set of solutions
+that contains the true pose~\cite{nister2003efficient}. Three arrangements cause
+trouble for any method that uses two views:
 \begin{itemize}
-  \item \emph{Zero baseline (pure rotation).} With $t = 0$ every correspondence
-    satisfies $f_1 \parallel R f_2$, and $E = 0$. The translation direction is then
-    unobservable, and $R$ cannot be recovered from $E$. Points much farther away
-    than the baseline approach this case numerically.
+  \item \emph{Pure rotation.} With $t = 0$, every correct correspondence satisfies
+    $f_1 = R f_2$, so $E = \skewm{t'} R$ fits \eqref{eq:epipolar} for every direction
+    $t'$. The translation direction cannot be found, although the rotation can still
+    be computed from the bearing pairs. Points that are very far away compared with
+    the camera motion come close to this case.
   \item \emph{Critical surfaces.} When the 3D points and both camera centres lie on a
-    ruled quadric, such as a hyperboloid of one sheet or a pair of planes, several
-    essential matrices explain the data exactly. A plane gives a two-fold ambiguity.
-    Correspondences off the surface resolve it, which is what RANSAC scoring provides.
-  \item \emph{Dependent correspondences.} Collinear points or repeated
-    correspondences make the five equations linearly dependent, so the null space
-    has more than four dimensions.
+    ruled quadric (a curved surface made of straight lines, such as a cooling-tower
+    shape or a pair of planes), several essential matrices fit the data exactly.
+    Points on a single plane allow two solutions. Matches away from the surface tell
+    the candidates apart when RANSAC scores them.
+  \item \emph{Dependent correspondences.} Points on one 3D line, or repeated matches,
+    make some of the five equations redundant. The null space then has more than four
+    dimensions.
 \end{itemize}
 
 \paragraph{3. Expected number of RANSAC iterations.}
-Following the lecture notes, let $\epsilon$ be the outlier ratio and $s$ the size of
-the minimal set, and assume the samples of different iterations are independent. A
-sample is outlier-free with probability $w = (1-\epsilon)^s$. The number of iterations
-until the first outlier-free sample is therefore geometric, with expectation
+The 5-point solver needs $1/(1-\epsilon)^5$ iterations on average to draw a sample
+without outliers, which is 32 when half of the matches are wrong. Following the
+lecture notes, let $\epsilon$ be the outlier ratio, $s$ the number of matches per
+sample, and the samples independent. A sample is free of outliers with probability
+$w = (1-\epsilon)^s$. The number of iterations until the first such sample follows a
+geometric distribution with mean
 \begin{equation}
   \mathbb{E}[k] = \frac{1}{(1-\epsilon)^{s}} .
 \end{equation}
-To draw at least one outlier-free sample with probability $p$, RANSAC needs
+To draw at least one such sample with probability $p$, RANSAC needs
 \begin{equation}
   N = \left\lceil \frac{\log(1-p)}{\log\bigl(1-(1-\epsilon)^{s}\bigr)} \right\rceil
   \label{eq:ransac}
 \end{equation}
-iterations. For the five-point solver ($s = 5$) at $\epsilon = 50\,\%$,
-$\mathbb{E}[k] = 2^5 = 32$ and $N = 146$ for $p = 0.99$. OpenGV draws three extra
-correspondences per sample to choose among the up to ten solutions, so in practice
-$s = 8$ and $N$ grows to 1\,177. Table~\ref{tab:ransac} compares the solvers used in
-this lab.
+iterations, or $N = 146$ for $s = 5$, $\epsilon = 50\,\%$ and $p = 0.99$.
+Table~\ref{tab:ransac} compares the solvers of this lab at their minimal sample
+sizes. OpenGV adds three matches to each 5-point sample to choose among the
+solutions, so its samples have $s = 8$ and $N$ grows to 1\,177. It adds one match for
+the 8-point method ($s = 9$, $N = 2\,356$).
 
 \begin{table}[H]
   \centering\small
-  \caption{RANSAC iterations versus minimal-set size $s$ and outlier ratio
-    $\epsilon$: expected iterations to the first outlier-free sample,
-    $1/(1-\epsilon)^s$, and the number $N$ in \eqref{eq:ransac} for $p = 0.99$.}
+  \caption{RANSAC iterations for sample size $s$ and outlier ratio $\epsilon$.
+    $\mathbb{E}[k]$ is the mean number of iterations to the first sample without
+    outliers; $N$ is given by \eqref{eq:ransac} with $p = 0.99$.}
   \label{tab:ransac}
   \begin{tabular}{l c rr rr rr rr}
     \toprule
@@ -171,39 +207,42 @@ this lab.
   \end{tabular}
 \end{table}
 
-\subsection{Deliverable 2: A two-point minimal solver with known rotation}
+\subsection{Deliverable 2: A 2-point minimal solver with known rotation}
 
 \paragraph{Minimal solver.}
-With $R$ known from the gyroscope, only the translation remains. Images observe only
-its direction, $t \in \mathbb{S}^2$, which has two degrees of freedom. Writing
-\eqref{eq:epipolar} as a scalar triple product,
+Two correspondences are enough to compute the translation direction when $R$ is
+known. A gyroscope, the part of the drone's inertial measurement unit (IMU) that
+measures turning rate, provides $R$ when its readings are added up between the two
+images. Only the translation remains,
+and images give only its direction: a unit vector $t$ with two degrees of freedom.
+Rearranging \eqref{eq:epipolar} as a scalar triple product,
 \begin{equation}
   f_1^\top \skewm{t} R f_2 = f_1 \cdot (t \times R f_2) = t \cdot (R f_2 \times f_1) = 0,
 \end{equation}
-shows that each correspondence gives one linear homogeneous equation $a_i^\top t = 0$.
-The known vector $a_i = R f_{2,i} \times f_{1,i}$ is the normal of the epipolar plane
-of point $i$. Two correspondences are therefore minimal, and $t$ is orthogonal to both
-normals:
+shows that correspondence $i$ gives one linear equation $a_i^\top t = 0$. The known
+vector $a_i = R f_{2,i} \times f_{1,i}$ is perpendicular to the \emph{epipolar plane},
+the plane through both camera centres and point $i$. Two correspondences therefore
+fix $t$, which is perpendicular to both $a_1$ and $a_2$:
 \begin{equation}
   t = \pm \frac{a_1 \times a_2}{\lVert a_1 \times a_2 \rVert} .
   \label{eq:twopt}
 \end{equation}
-Cheirality fixes the sign. Solving $\lambda_1 f_1 - \lambda_2 R f_2 = t$ for one point
-gives its two depths, and the sign with $\lambda_1 > 0$ and $\lambda_2 > 0$ is kept.
-The solver costs two cross products and one $2\times 2$ solve, and it returns a single
-solution instead of up to ten. It fails when both points lie in the same epipolar
-plane ($a_1 \parallel a_2$) and when $t = 0$, where every $a_i$ vanishes. With
-$N > 2$ correspondences, the least-squares estimate of $t$ is the right singular
-vector of $A = [a_1 \cdots a_N]^\top$ with the smallest singular value.
+The cheirality test fixes the sign. Solving $\lambda_1 f_1 - \lambda_2 R f_2 = t$ for
+one point gives its two distances, and we keep the sign with $\lambda_1 > 0$ and
+$\lambda_2 > 0$. The solver costs three cross products and one $2\times 2$ solve, and
+returns one solution where the 5-point solver can return ten. It fails when both
+points lie in the same epipolar plane ($a_1 \parallel a_2$) and when $t = 0$, where
+every $a_i$ is zero. With more than two correspondences, the least-squares estimate
+of $t$ is the right singular vector with the smallest singular value of the matrix
+whose rows are $a_i^\top / \lVert a_i \rVert$.
 
-\paragraph{RANSAC with the two-point solver (optional).}
-Algorithm~\ref{alg:ransac2pt} uses \eqref{eq:twopt} to generate hypotheses. The
-residual $r_i = \lvert a_i^\top t\rvert / \lVert a_i\rVert$ is the sine of the angle
-between $t$ and the epipolar plane of point $i$. OpenGV scores the reprojection error
-of the triangulated point instead, which works equally well. Because $s = 2$, RANSAC
-needs 17 iterations at $\epsilon = 50\,\%$ and $p = 0.99$, against 146 for the
-five-point solver (Table~\ref{tab:ransac}). The final least-squares step on the
-consensus set is the refit we use in the team part (Section~\ref{sec:impl}).
+\paragraph{RANSAC with the 2-point solver (optional).}
+Algorithm~\ref{alg:ransac2pt} proposes poses with \eqref{eq:twopt} and scores
+correspondence $i$ by $r_i = \lvert a_i^\top t\rvert / \lVert a_i\rVert$, the sine of
+the angle between $t$ and its epipolar plane. With $s = 2$, RANSAC needs only 17
+iterations at $\epsilon = 50\,\%$ and $p = 0.99$, compared with 146 for the 5-point
+solver (Table~\ref{tab:ransac}). A final least-squares fit uses the whole consensus
+set.
 
 \begin{algorithm}[H]
   \caption{RANSAC for the translation direction with known rotation}
@@ -211,11 +250,11 @@ consensus set is the refit we use in the team part (Section~\ref{sec:impl}).
   \small
   \begin{algorithmic}[1]
     \Require correspondences $\{(f_{1,i}, f_{2,i})\}_{i=1}^{N}$, rotation $R$,
-      threshold $\tau$, confidence $p$, iteration cap $K_{\max}$
+      threshold $\tau$, confidence $p$, iteration limit $K_{\max}$
     \State $a_i \gets R f_{2,i} \times f_{1,i}$ for all $i$; \quad
       $\mathcal{I}^\star \gets \emptyset$; \quad $K \gets K_{\max}$; \quad $k \gets 0$
     \While{$k < K$}
-      \State draw two distinct indices $i, j$ uniformly at random
+      \State draw two different indices $i, j$ at random with equal probability
       \If{$\lVert a_i \times a_j\rVert$ is below a small tolerance} \State $k \gets k+1$; \textbf{continue} \Comment{degenerate sample} \EndIf
       \State $t \gets a_i \times a_j / \lVert a_i \times a_j \rVert$; flip the sign of $t$ if point $i$ fails the cheirality test
       \State $\mathcal{I} \gets \{\, m : \lvert a_m^\top t\rvert / \lVert a_m\rVert < \tau
@@ -226,195 +265,423 @@ consensus set is the refit we use in the team part (Section~\ref{sec:impl}).
       \EndIf
       \State $k \gets k + 1$
     \EndWhile
-    \State $t^\star \gets$ smallest right singular vector of $[a_m^\top]_{m\in\mathcal{I}^\star}$, sign fixed by cheirality on $\mathcal{I}^\star$
+    \State $t^\star \gets$ smallest right singular vector of the matrix with rows $a_m^\top/\lVert a_m\rVert$, $m\in\mathcal{I}^\star$
+    \State fix the sign of $t^\star$ with the cheirality test on $\mathcal{I}^\star$
     \State \Return $t^\star$, $\mathcal{I}^\star$
   \end{algorithmic}
 \end{algorithm}
 
 \section{Team work}\label{sec:team}
 
-\subsection{Pipeline and evaluation (Deliverable 3)}\label{sec:impl}
+\subsection{Deliverable 3: setup and evaluation}\label{sec:impl}
 
-\paragraph{Data and correspondences.}
-The office sequence contains 3\,890 RGB-D frames over 237\,s from the simulated
-drone, with ground-truth odometry at 200\,Hz. The camera has $f = 415.7$\,px and a
-$720\times 480$ image, with no distortion. For each consecutive frame pair, the Lab~5
-SIFT tracker returns matches that passed Lowe's ratio test, outliers included.
-\code{calibrateKeypoints} undistorts them with $K$ and the distortion coefficients and
-converts them to unit bearing vectors, which feed the OpenGV adapters.
+\paragraph{Data.}
+The course dataset is a 237\,s flight of a simulated drone through an office. It
+contains colour images, depth images that give the distance at each colour pixel, and
+the true (\emph{ground-truth}) pose of the drone. The $720\times 480$ camera has focal
+length $f = 415.7$\,px, image centre $(360, 240)$ and no lens distortion.
+
+\paragraph{Matching and calibration.}
+The Lab~5 tracker finds SIFT (scale-invariant feature transform) features in
+consecutive images. These are distinctive image points, each described by a list of
+numbers that is compared between images.
+Lowe's ratio test~\cite{lowe2004distinctive} keeps a match only if its description
+distance is below 0.8 times that of the second-best candidate. The remaining matches
+still contain outliers. The calibration step removes lens distortion and applies the
+inverse camera matrix to each pixel, giving image coordinates $(x, y)$ for a focal
+length of 1. Scaling to unit length then gives the bearing vector
+\begin{equation}
+  f = \frac{(x,\ y,\ 1)^\top}{\lVert (x,\ y,\ 1)^\top \rVert} .
+\end{equation}
+
+Figure~\ref{fig:match} shows two image pairs. Each arrow joins the two positions of
+a matched point. Most arrows are short and follow the camera motion, while the long
+arrows that cross the image are wrong matches. RANSAC with the common 1\,px limit
+rejects almost all of them. A few still pass, because the epipolar constraint only
+checks how far a point is from a line.
+
+\begin{figure}[!tbp]
+  \centering
+  \includegraphics[width=\linewidth]{run_match_0150.jpg}\\[0.2em]
+  {\small\textbf{a}}\\[0.4em]
+  \includegraphics[width=\linewidth]{run_match_0600.jpg}\\[0.2em]
+  {\small\textbf{b}}
+  \caption{Feature matches from the running 5-point estimator in a corridor (\textbf{a}) and a room (\textbf{b}). Left: all matches that pass the ratio test (yellow). Right: the RANSAC result with a 1\,px threshold, with inliers in green and outliers in red.}
+  \label{fig:match}
+\end{figure}
 
 \paragraph{Estimators.}
 All four estimators run inside OpenGV's RANSAC:
 \begin{itemize}
-  \item \emph{5-point} (\code{NISTER}) and \emph{8-point} (\code{EIGHTPT}) solve
-    for $(R, t)$ with\\ \code{CentralRelativePoseSacProblem};
-  \item \emph{2-point} solves for $t$ with \code{TranslationOnlySacProblem}, given
-    the ground-truth relative rotation;
-  \item \emph{3-point Arun} aligns the two point clouds obtained by scaling the
-    bearing vectors with the registered depth, using \code{PointCloudSacProblem}.
+  \item \emph{5-point} (Nist\'er) and \emph{8-point} (Longuet-Higgins) estimate $R$
+    and $t$ from image points alone (2D--2D);
+  \item \emph{2-point} estimates $t$, with $R$ taken from the ground truth in place of
+    a gyroscope;
+  \item \emph{3-point Arun} aligns two sets of 3D points (3D--3D), made by scaling
+    each bearing vector with its depth. Matches without a valid depth are dropped.
 \end{itemize}
-OpenGV's RANSAC returns the model of the best minimal sample. We refit it on the
-consensus set: nonlinear optimisation for the 5- and 8-point models, Arun's method on
-all inliers for the 3D--3D model, and the least-squares translation of
-Deliverable~2 for the 2-point model, which keeps the given rotation fixed. The optional
-baselines without RANSAC fit the 5-point, 8-point and Arun models to all matches at
-once. RANSAC runs at most 5\,000 iterations.
+RANSAC stops once it is 99\,\% sure to have drawn a sample without outliers, or after
+5\,000 iterations. For the 2D--2D
+methods, a threshold of $\delta$ pixels is converted to
+$\tau = 1 - \cos\bigl(\arctan(\delta/f)\bigr)$. A match is an inlier if the sum of
+$1-\cos\theta_j$ over the two views $j$ is below $\tau$, where $\theta_j$ is the angle
+between the measured bearing vector and the direction to the reconstructed 3D point.
+For Arun's method, a match is an inlier if
+$\lVert p_1 - (R p_2 + t)\rVert$ is below 1\,cm.
 
-\paragraph{Ground truth and relative pose error.}
-The ground-truth camera pose is $T^W_{\mathrm{cam}} = T^W_{\mathrm{body}}\,
-T^{\mathrm{body}}_{\mathrm{cam}}$, interpolated at each image timestamp (linear in
-position, spherical in rotation). For each frame pair the estimate
-$T^{t-1}_{\mathrm{est},t}$ is compared with
-$T^{t-1}_{\mathrm{ref},t} = (T^W_{\mathrm{ref},t-1})^{-1} T^W_{\mathrm{ref},t}$. The
-rotation error is the chordal distance $\lVert R_{\mathrm{ref}} - R_{\mathrm{est}}
-\rVert_F$, reported as the equivalent angle
-$\theta = 2\arcsin\bigl(\lVert R_{\mathrm{ref}} - R_{\mathrm{est}}\rVert_F / 2\sqrt2\bigr)$.
-The translation error is $\lVert t_{\mathrm{ref}} - t_{\mathrm{est}}\rVert_2$ between
-unit vectors, which lies in $[0, 2]$. For Arun's method we also report the metric error
-in millimetres. The node publishes $T^W_{\mathrm{ref},t-1}\,T^{t-1}_{\mathrm{est},t}$
-on \code{/camera\_pose}, with the translation rescaled to the ground-truth step length
-for the 2D--2D methods, next to the ground truth on \code{/gt\_camera\_pose} for RViz.
+OpenGV returns the pose of the best random sample, so we fit the pose again on all
+inliers. The 5- and 8-point poses use nonlinear optimisation, Arun's pose uses Arun's
+method, and the 2-point translation uses the least-squares solution of Deliverable~2
+with $R$ fixed. We also patched OpenGV's polynomial root search, which could loop
+forever on rare 5-point samples.
 
-\subsection{Two-view estimators with RANSAC (Deliverable 4)}\label{sec:d4}
+\paragraph{Relative pose error.}
+The true camera pose is the drone body pose combined with the fixed position and
+direction of the camera on the body, $T^W_{\mathrm{cam}} = T^W_{\mathrm{body}}\,
+T^{\mathrm{body}}_{\mathrm{cam}}$, where $W$ is the world frame. It is interpolated to
+each image time (linearly for position, along the shortest arc for rotation). The
+relative pose error compares the estimated motion between two consecutive frames (a
+\emph{frame pair}), $T^{t-1}_{\mathrm{est},t}$, with the true motion
+\begin{equation}
+  T^{t-1}_{\mathrm{ref},t} = \bigl(T^W_{\mathrm{ref},t-1}\bigr)^{-1} T^W_{\mathrm{ref},t} .
+\end{equation}
+The rotation error is the chordal distance
+$d = \lVert R_{\mathrm{ref}} - R_{\mathrm{est}} \rVert_F$ between the two rotation
+matrices, which we report as the equivalent angle $\theta$. The translation error
+$e_t$ is the distance between the two translations after scaling each to unit length,
+so it lies between 0 and 2:
+\begin{equation}
+  \theta = 2\arcsin\frac{d}{2\sqrt2}, \qquad
+  e_t = \left\lVert \frac{t_{\mathrm{ref}}}{\lVert t_{\mathrm{ref}}\rVert}
+        - \frac{t_{\mathrm{est}}}{\lVert t_{\mathrm{est}}\rVert} \right\rVert_2 .
+\end{equation}
+Arun's method also gives the length of $t$, so we report its error
+$\lVert t_{\mathrm{ref}} - t_{\mathrm{est}}\rVert_2$ in millimetres.
 
-\paragraph{Accuracy over the sequence.}
-All three 2D--2D estimators track the camera motion over the full sequence
-(Fig.~\ref{fig:d4time}, Table~\ref{tab:stats}). The 5-point solver has a median rotation
-error of 0.034$^\circ$, and 99.8\,\% of its 3\,887 frame pairs stay below 1$^\circ$. The
-camera moves about 3\,cm between frames, so the parallax at a depth of a few metres is
-only a few pixels. In this regime the translation direction is the harder quantity, and
-the 5-point solver recovers it with a median unit-vector error of 0.066 (about
-3.8$^\circ$). The 8-point solver performs similarly, with a median rotation error of
-0.039$^\circ$ and a median translation error of 0.087. The errors of both solvers rise
-together in a few short episodes. Near 120\,s the camera moves only 8\,mm per frame,
-and near 195\,s the median number of matches drops from 352 to 246.
+\paragraph{Uncertainty.}
+Errors of neighbouring frames are related, so we cannot treat frames as separate
+measurements. We cut the flight into blocks of 10\,s and draw new data sets by
+picking whole blocks at random, with repeats (a \emph{block bootstrap}). The middle
+95\,\% of the results from 2\,000 such data sets gives a \emph{95\,\% interval}.
+The blocks are 5\,s long for the 60\,s threshold tests and 2\,s for the race
+recording. Two methods are compared on the same frame pairs, using the ratio of their
+median errors; an interval that includes 1 shows no clear difference. These intervals
+describe one flight and one run of each setting.
 
-\begin{figure}[t]
+\subsection{Deliverable 4: motion from 2D--2D correspondences}\label{sec:d4}
+
+\paragraph{Accuracy over the flight.}
+The 5- and 8-point estimators keep the median rotation error below 0.04$^\circ$ over
+the whole flight (Figs.~\ref{fig:summary} and~\ref{fig:d4time},
+Table~\ref{tab:stats}).
+\begin{itemize}
+  \item The 5-point estimator has the more accurate translation direction on a typical
+    frame: its median error is 0.066 (about 3.8$^\circ$), compared with 0.087 for the
+    8-point estimator (ratio 0.76, interval 0.67--0.89).
+  \item Their rotation errors show no clear difference: the medians are
+    0.034$^\circ$ and 0.039$^\circ$ (ratio 0.87, interval 0.77--1.02).
+  \item The 8-point estimator has fewer large errors: its translation error is below
+    0.5 on 95.1\,\% of frame pairs, compared with 89.4\,\%.
+\end{itemize}
+
+\begin{figure}[!tbp]
+  \centering
+  \includegraphics[width=\linewidth]{d4_d5_summary.pdf}
+  \caption{Errors over the office flight with 95\,\% intervals. \textbf{a},~Median rotation error. \textbf{b},~Median translation-direction error. Filled points use RANSAC; open points fit all matches at once. \textbf{c},~Ratio of the median errors of two methods on the same frame pairs, with RANSAC; below 1, the first method is better.}
+  \label{fig:summary}
+\end{figure}
+
+Small camera steps make the translation direction hard to measure. The median step is
+about 3\,cm, which shifts a point 3\,m away by only about 4\,px when the camera moves
+sideways. The 5-point median translation error is 0.16 in the quarter of frame pairs
+with the smallest steps and 0.034 in the quarter with the largest. Near 118\,s, where
+the camera almost stops (about 5\,mm per frame), the translation errors of all three
+estimators rise (Fig.~\ref{fig:d4time}a and~c). All four estimators show the same trend:
+larger steps give smaller translation errors (Fig.~\ref{fig:step}).
+
+\begin{figure}[!tbp]
   \centering
   \includegraphics[width=\linewidth]{d4_rpe_time.pdf}
-  \caption{Relative pose error of the 2D--2D estimators over the office sequence.
-    \textbf{a},~Rotation error. \textbf{b},~Translation-direction error between unit
-    vectors. Thin lines show every frame pair; thick lines show a centred 2\,s rolling
-    median. RANSAC threshold 0.1\,px, at most 5\,000 iterations, $n = 3\,887$ frame
-    pairs per method.}
+  \caption{The 2D--2D estimators over the office flight. \textbf{a},~True camera motion between frames. \textbf{b},~Rotation error of the 5- and 8-point estimators. \textbf{c},~Translation-direction error between unit vectors. Lines show the median over a moving 2\,s window; bands show the middle half of the frame pairs in that window. The inlier threshold is 0.1\,px.}
   \label{fig:d4time}
 \end{figure}
 
-\begin{table}[t]
+\begin{figure}[!tbp]
+  \centering
+  \includegraphics[width=0.84\linewidth]{d4_d5_step_size.pdf}
+  \caption{Median translation-direction error against camera motion, with 95\,\% intervals. The frame pairs of the office flight are split into four groups of equal size by true step length.}
+  \label{fig:step}
+\end{figure}
+
+\begin{table}[!htbp]
   \centering\small
-  \caption{Relative pose error over the full sequence ($n = 3\,887$ frame pairs). Rotation
-    is the equivalent angle of the chordal distance; translation is the distance between
-    unit direction vectors. Inlier ratio and solver time are per-frame medians. RANSAC
-    thresholds are 0.1\,px for the 2D--2D methods and 1\,cm for Arun's method.}
+  \caption{Relative pose error over the office flight. Columns marked $<$ give the
+    share of frame pairs below that error. Inlier ratio and estimation time (without
+    feature matching) are medians. Inlier thresholds are 0.1\,px for the 2D--2D
+    methods and 1\,cm for Arun's method.}
   \label{tab:stats}
-  \setlength{\tabcolsep}{4.5pt}
-  \begin{tabular}{l rr rrr rr}
+  \setlength{\tabcolsep}{3.5pt}
+  \begin{tabular}{l rrr rrr rr}
     \toprule
-    & \multicolumn{2}{c}{Rotation} & \multicolumn{3}{c}{Translation direction}
+    & \multicolumn{3}{c}{Rotation} & \multicolumn{3}{c}{Translation direction}
     & \multicolumn{2}{c}{RANSAC} \\
-    \cmidrule(lr){2-3}\cmidrule(lr){4-6}\cmidrule(lr){7-8}
-    Method & median & $< 1^\circ$ & median & $< 0.5$ & $< 0.1$ & inliers & time \\
+    \cmidrule(lr){2-4}\cmidrule(lr){5-7}\cmidrule(lr){8-9}
+    Method & median & $< 1^\circ$ & $< 0.1^\circ$ & median & $< 0.5$ & $< 0.1$ & inliers & time \\
     \midrule
-    5-point Nist\'er           & 0.034$^\circ$ & 99.8\,\% & 0.066 & 89.4\,\% & 62.3\,\% & 49\,\% & 85\,ms \\
-    8-point Longuet-Higgins    & 0.039$^\circ$ & 99.97\,\% & 0.087 & 95.1\,\% & 55.0\,\% & 45\,\% & 140\,ms \\
-    2-point (known $R$)        & ---          & ---       & 0.020 & 99.4\,\% & 92.9\,\% & 48\,\% & 0.39\,ms \\
-    3-point Arun (3D--3D)      & 0.019$^\circ$ & 100\,\%  & 0.044 & 98.3\,\% & 82.3\,\% & 41\,\% & 0.25\,ms \\
+    5-point Nist\'er        & 0.034$^\circ$ & 99.8\,\% & 83.7\,\% & 0.066 & 89.4\,\% & 62.3\,\% & 49\,\% & 85\,ms \\
+    8-point Longuet-Higgins & 0.039$^\circ$ & 99.97\,\% & 84.1\,\% & 0.087 & 95.1\,\% & 55.0\,\% & 45\,\% & 140\,ms \\
+    2-point (known $R$)     & given & given & given & 0.020 & 99.4\,\% & 92.9\,\% & 48\,\% & 0.39\,ms \\
+    3-point Arun (3D--3D)   & 0.019$^\circ$ & 100\,\% & 99.9\,\% & 0.044 & 98.3\,\% & 82.3\,\% & 41\,\% & 0.25\,ms \\
     \midrule
-    5-point, no RANSAC         & 14.0$^\circ$ & 0.3\,\%   & 1.27  & 4.3\,\%  & 0.1\,\% & --- & 6.1\,ms \\
-    8-point, no RANSAC         & 1.17$^\circ$ & 42.5\,\%  & 0.77  & 39.1\,\% & 4.9\,\% & --- & 2.0\,ms \\
-    Arun, no RANSAC            & 0.61$^\circ$ & 79.5\,\%  & 1.05  & 17.4\,\% & 0.8\,\% & --- & 0.03\,ms \\
+    5-point, no RANSAC      & 14.0$^\circ$ & 0.3\,\%  & 0.03\,\% & 1.27 & 4.3\,\%  & 0.1\,\% & n/a & 6.1\,ms \\
+    8-point, no RANSAC      & 1.17$^\circ$ & 42.5\,\% & 0.5\,\%  & 0.77 & 39.1\,\% & 4.9\,\% & n/a & 2.0\,ms \\
+    Arun, no RANSAC         & 0.61$^\circ$ & 79.5\,\% & 1.2\,\%  & 1.05 & 17.4\,\% & 0.8\,\% & n/a & 0.03\,ms \\
     \bottomrule
   \end{tabular}
 \end{table}
 
-\paragraph{The inlier threshold sets the accuracy.}
-The simulator renders sharp images, and SIFT localises keypoints to a fraction of a
-pixel. A threshold far below the usual 1\,px therefore keeps only the most precise
-matches, and it improves every estimator (Fig.~\ref{fig:sweep}). Going from 1\,px to
-0.1\,px lowers the median translation error of the 5-point solver from 0.59 to 0.063
-and its median rotation error from 0.36$^\circ$ to 0.031$^\circ$, while the median
-inlier ratio falls from 86\,\% to 48\,\%. The 5-point solver gains the most from the
-tighter threshold, and at 0.1\,px it is the more accurate of the two solvers that
-estimate rotation and translation together. We use 0.1\,px for all results.
+\paragraph{Effect of the inlier threshold.}
+A stricter threshold makes all three 2D--2D estimators more accurate
+(Fig.~\ref{fig:sweep}). The simulated camera has no lens distortion and SIFT locates
+points to a fraction of a pixel, so a threshold well below the usual 1\,px keeps the
+most precise matches. On the first 60\,s of the flight, moving from 1\,px to 0.1\,px
+lowers the 5-point median translation error from 0.59 to 0.063 and its median
+rotation error from 0.36$^\circ$ to 0.031$^\circ$. Fewer matches pass, so the median
+inlier ratio falls from 86\,\% to 48\,\% and the median estimation time grows from
+6\,ms to 99\,ms. The 5-point estimator gains the most. At 1\,px the 8-point estimator is clearly
+better. At 0.1\,px the 5-point estimator has the lower medians, but over these 60\,s
+the gap is too small to be sure (translation ratio 0.81, interval 0.64--1.00). We use
+0.1\,px for all 2D--2D results.
+Figure~\ref{fig:strict} shows the same two image pairs at this threshold: the long
+wrong matches that passed at 1\,px are now rejected, together with many less precise
+short ones.
 
-\begin{figure}[t]
+\begin{figure}[!tbp]
+  \centering
+  \begin{minipage}[t]{0.49\linewidth}\centering
+  \includegraphics[width=\linewidth]{run_match_0150_strict.jpg}\\[-0.1em]
+  {\small\textbf{a}}
+  \end{minipage}\hfill
+  \begin{minipage}[t]{0.49\linewidth}\centering
+  \includegraphics[width=\linewidth]{run_match_0600_strict.jpg}\\[-0.1em]
+  {\small\textbf{b}}
+  \end{minipage}
+  \caption{RANSAC result with the 0.1\,px threshold for the image pairs of Fig.~\ref{fig:match}. Green: inliers; red: outliers.}
+  \label{fig:strict}
+\end{figure}
+
+
+\begin{figure}[!tbp]
   \centering
   \includegraphics[width=\linewidth]{d4_threshold_sweep.pdf}
-  \caption{Effect of the RANSAC inlier threshold, measured on the first 60\,s of the
-    sequence ($n \approx 1\,040$ frame pairs per point). \textbf{a},~Median
-    translation-direction error. \textbf{b},~Median rotation error of the 5- and 8-point
-    solvers (the 2-point solver takes the rotation as input). \textbf{c},~Median inlier
-    ratio.}
+  \caption{Effect of the RANSAC inlier threshold on the first 60\,s of the office flight, as medians with 95\,\% intervals. \textbf{a},~Translation-direction error. \textbf{b},~Rotation error of the 5- and 8-point estimators (the 2-point solver takes the rotation as input). \textbf{c},~Inlier ratio. Points are slightly shifted sideways so that the intervals can be seen.}
   \label{fig:sweep}
 \end{figure}
 
 \paragraph{Known rotation.}
-Given the rotation, the 2-point solver has a median translation error of 0.020, three
-times lower than the 5-point solver, and 92.9\,\% of its frame pairs are below 0.1.
-Its rotation error is zero up to floating point because the rotation is taken from
-ground truth; on a real drone it would come from the gyroscope, and the gyroscope
-error would add to it. The solver is also more than 200 times faster than the
-5-point solver (0.39\,ms against 85\,ms per frame), because each hypothesis costs two
-cross products and RANSAC needs far fewer samples.
+With the rotation given, the 2-point estimator has a median translation error of
+0.020, about three times lower than the 5-point estimator, and stays below 0.1 on
+92.9\,\% of frame pairs. Its rotation error is zero apart from rounding because $R$
+comes from the ground truth; a real gyroscope would add its own error. It takes
+0.39\,ms per frame pair compared with 85\,ms, over 200 times faster, because each
+pose proposal is cheap and RANSAC needs far fewer samples.
 
 \paragraph{Pose publication.}
-For every frame pair the node publishes the estimate on \code{/camera\_pose}, chained
-onto the previous ground-truth pose (Section~\ref{sec:impl}), and the ground truth on
-\code{/gt\_camera\_pose}. RViz shows both for any estimator selected with the
-\code{pose\_estimator} flag.
+For display in RViz, a 3D viewer for robot data, the program publishes the estimated camera
+pose of each frame next to the true pose. The estimate starts from the true pose of
+the previous frame,
+\begin{equation}
+  T^W_{\mathrm{est},t} = T^W_{\mathrm{ref},t-1}\, T^{t-1}_{\mathrm{est},t} .
+\end{equation}
+For the 2D--2D methods, the estimated translation is first scaled to the true step
+length. Figure~\ref{fig:window} shows the program while it runs. A second, red path
+chains the estimates without returning to the true pose, so small errors add up over
+time (\emph{drift}). Figure~\ref{fig:paths} shows the same view for other settings.
+These screenshots come from the live demonstration, which skips frames to keep up
+with the recording and uses a 0.3\,px threshold. The measured results in this report
+use every frame and the thresholds of Table~\ref{tab:stats}.
 
-\subsection{3D--3D registration with Arun's method (Deliverable 5)}\label{sec:d5}
-
-With the depth image, each match becomes a pair of 3D points and the relative pose is
-the rigid transform between two point clouds. Three points determine it, and Arun's
-SVD solution~\cite{arun1987least} gives it in closed form. Depth also fixes the metric
-scale, which no 2D--2D method observes. Arun's method has the lowest rotation error
-of the estimators that solve for rotation, a median of 0.019$^\circ$, and every frame pair stays below
-1$^\circ$ (Fig.~\ref{fig:d5time}, Table~\ref{tab:stats}). The median metric translation
-error is 1.7\,mm for a median step of 31\,mm. A threshold sweep on the first 60\,s gives
-the same rotation accuracy for thresholds between 0.5 and 2\,cm (0.016--0.017$^\circ$);
-at 10\,cm the median rotation error rises to 0.031$^\circ$ and the translation error to
-3.4\,mm. We use 1\,cm. With a minimal set of three, RANSAC is cheap, and the whole
-estimate takes 0.25\,ms per frame.
-
-\begin{figure}[t]
+\begin{figure}[!tbp]
   \centering
-  \includegraphics[width=\linewidth]{d5_arun_rpe_time.pdf}
-  \caption{Relative pose error of Arun's 3D--3D method over the office sequence, with
-    RANSAC (1\,cm threshold) and fitted to all matches without RANSAC.
-    \textbf{a},~Rotation error. \textbf{b},~Metric translation error. Thin lines show
-    every frame pair; thick lines show a centred 2\,s rolling median; $n = 3\,887$.}
+  \includegraphics[width=0.88\linewidth]{run_rviz_window.jpg}
+  \caption{The 5-point estimator running on the office flight. Left: the current colour and depth images. Right: a point cloud of the office with the true path (green), the frame-by-frame estimate (yellow) and the chained estimate (red).}
+  \label{fig:window}
+\end{figure}
+
+\begin{figure}[!tbp]
+  \centering
+  \begin{minipage}[t]{0.45\linewidth}\centering
+  \includegraphics[width=\linewidth]{run_office_8pt.jpg}\\[-0.1em]
+  {\small\textbf{a}}
+  \end{minipage}\hfill
+  \begin{minipage}[t]{0.45\linewidth}\centering
+  \includegraphics[width=\linewidth]{run_office_2pt.jpg}\\[-0.1em]
+  {\small\textbf{b}}
+  \end{minipage}\\[0.5em]
+  \begin{minipage}[t]{0.45\linewidth}\centering
+  \includegraphics[width=\linewidth]{run_office_arun.jpg}\\[-0.1em]
+  {\small\textbf{c}}
+  \end{minipage}\hfill
+  \begin{minipage}[t]{0.45\linewidth}\centering
+  \includegraphics[width=\linewidth]{run_office_noransac.jpg}\\[-0.1em]
+  {\small\textbf{d}}
+  \end{minipage}
+  \caption{Paths near the end of the office flight. \textbf{a},~8-point. \textbf{b},~2-point with known rotation. \textbf{c},~3-point Arun. \textbf{d},~5-point without RANSAC. Colours as in Fig.~\ref{fig:window}. The yellow path restarts from the true pose at every frame, so it stays near the green path even when an estimate is poor; the red path shows how errors add up.}
+  \label{fig:paths}
+\end{figure}
+
+\subsection{Deliverable 5: motion from 3D--3D correspondences}\label{sec:d5}
+
+Arun's method has the lowest rotation error of the estimators that solve for rotation
+and also gives the translation in metres (Fig.~\ref{fig:d5time},
+Table~\ref{tab:stats}). Depth turns each match into a pair of 3D points $(p_1, p_2)$,
+and the relative pose is the rigid motion that minimises
+$\sum_i \lVert p_{1,i} - (R\,p_{2,i} + t)\rVert^2$. Three pairs determine it, and
+Arun's SVD method~\cite{arun1987least} solves it directly.
+\begin{itemize}
+  \item The median rotation error is 0.019$^\circ$, and 99.9\,\% of frame pairs are
+    below 0.1$^\circ$.
+  \item The median translation error is 1.7\,mm for a median step of 31\,mm. After
+    scaling to unit length, the median error is 0.044, and 82.3\,\% of frame pairs are
+    below 0.1.
+  \item Estimation takes 0.25\,ms per frame pair, without feature matching.
+\end{itemize}
+On the first 60\,s, thresholds from 0.5 to 2\,cm give almost the same median rotation
+error (0.016$^\circ$ to 0.017$^\circ$). At 10\,cm it rises to 0.031$^\circ$, and the median
+translation error reaches 3.4\,mm (Fig.~\ref{fig:sweep3d}). We use 1\,cm.
+
+\begin{figure}[!tbp]
+  \centering
+  \includegraphics[width=0.92\linewidth]{d5_arun_rpe_time.pdf}
+  \caption{Arun's method over the office flight, with RANSAC (1\,cm threshold) and fitted to all matches without RANSAC. \textbf{a},~Rotation error. \textbf{b},~Translation error in millimetres. Lines show the median over a moving 2\,s window; bands show the middle half of the frame pairs in that window.}
   \label{fig:d5time}
 \end{figure}
 
-\subsection{What RANSAC contributes (optional baselines)}\label{sec:noransac}
+\begin{figure}[!tbp]
+  \centering
+  \includegraphics[width=\linewidth]{d5_threshold_sweep.pdf}
+  \caption{Effect of the 3D inlier threshold on Arun's method over the first 60\,s of the office flight, as medians with 95\,\% intervals. \textbf{a},~Rotation error. \textbf{b},~Translation error. \textbf{c},~Inlier ratio.}
+  \label{fig:sweep3d}
+\end{figure}
 
-Fig.~\ref{fig:cdf} places all seven estimators on common axes. Fitting a model to every
-ratio-test match, outliers included, moves the error distribution by one to two orders
-of magnitude. The 5-point solver without RANSAC fits Nist\'er's polynomial system to
-all matches and keeps the solution that places the most points in front of both
-cameras; its median rotation error reaches 14$^\circ$. The least-squares 8-point and Arun fits degrade more gracefully,
-with median rotation errors of 1.2$^\circ$ and 0.6$^\circ$, but their translation
-directions are close to random (medians of 0.77 and 1.05 on a scale of 0 to 2). With
-RANSAC, the same matches give rotation errors below 0.1$^\circ$ for more than 80\,\% of
-frame pairs with every solver. The ordering of the RANSAC curves also shows the value
-of prior information: the 2-point solver, which knows the rotation, and Arun's method,
-which knows the depth, both lie to the left of the 5- and 8-point solvers in
-translation.
+\subsection{Optional: estimation without RANSAC}\label{sec:noransac}
 
-\begin{figure}[t]
+Removing RANSAC raises the median rotation error by a factor of about 30 or more
+(Table~\ref{tab:stats}, Fig.~\ref{fig:cdf}). Here each model is fitted once to all
+matches that passed the ratio test, outliers included. For the 5-point method, we
+solve with all matches together and keep the solution that places the most points in
+front of both cameras; its median rotation error is 14$^\circ$. The least-squares
+8-point and Arun fits reach 1.2$^\circ$ and 0.6$^\circ$, but their median translation
+errors of 0.77 and 1.05 correspond to angles of about 45$^\circ$ and 63$^\circ$. With
+RANSAC, every estimator keeps the rotation error below 0.1$^\circ$ on more than
+80\,\% of frame pairs. In Fig.~\ref{fig:cdf}, a curve further to the left means
+smaller errors. The same failure is visible in the running program, where the chained
+path of the run without RANSAC stays tangled near the start (Fig.~\ref{fig:paths}d).
+
+\begin{figure}[!tbp]
   \centering
   \includegraphics[width=\linewidth]{d4_d5_error_cdf.pdf}
-  \caption{Empirical cumulative distributions of the relative pose error for all
-    estimators over the full sequence ($n = 3\,887$ frame pairs each). Solid lines use
-    RANSAC; dashed lines fit all matches at once. \textbf{a},~Rotation error; the
-    2-point solver is omitted because its rotation is given. \textbf{b},~Translation-direction
-    error. Dotted lines mark 1$^\circ$, 0.1 and 0.5.}
+  \caption{Share of frame pairs with an error below the value on the horizontal axis. Solid lines use RANSAC; dashed lines of the same colour fit all matches at once. \textbf{a},~Rotation error, without the 2-point solver because its rotation is given. \textbf{b},~Translation-direction error. A failed estimate never counts as below a value. Dotted lines mark 1$^\circ$, 0.1 and 0.5.}
   \label{fig:cdf}
 \end{figure}
 
+\subsection{Optional: drone race recording}\label{sec:race}
 
-\FloatBarrier
+On a recording of a drone race, RANSAC again lowers the median rotation error by a
+factor of four or more (Table~\ref{tab:race}). We flew the Lab~4 gate
+course in the Lab~6 simulator and recorded left and right colour images, depth and
+the drone's true motion. The speed was limited to 3\,m/s so that consecutive images
+overlap enough. We evaluated the 44\,s flight, about 95\,m long, with the same
+thresholds as before. The camera moves a median of 12\,cm per frame, compared with
+3\,cm in the office. The depth camera also sees the drone's own body, so we remove
+those pixels. Figure~\ref{fig:race} shows the live demonstration on a later
+recording of this course. Figures~\ref{fig:racetime} and~\ref{fig:racesum} show the
+errors of the evaluated flight.
+
+With RANSAC, the three estimators that solve for rotation have median errors of
+0.52$^\circ$ to 0.56$^\circ$ and stay below 1$^\circ$ on 72\,\% to 75\,\% of frame
+pairs. Their rotation errors show no
+clear difference. The 8-point estimator has the lowest median translation error,
+clearly below the 5-point estimator (Fig.~\ref{fig:racesum}c). All errors are larger than in the
+office. We think the main cause is uneven timing between the images and the motion
+data in this live recording, but we have not confirmed it. Most of the very large
+rotation errors occur in the first seconds after take-off
+(Fig.~\ref{fig:racetime}b).
+
+\begin{figure}[!tbp]
+  \centering
+  \begin{minipage}[t]{0.49\linewidth}\centering
+  \includegraphics[width=\linewidth,height=52mm,keepaspectratio]{run_race_rviz.jpg}\\[-0.1em]
+  {\small\textbf{a}}
+  \end{minipage}\hfill
+  \begin{minipage}[t]{0.49\linewidth}\centering
+  \includegraphics[width=\linewidth,height=52mm,keepaspectratio]{run_match_race.jpg}\\[-0.1em]
+  {\small\textbf{b}}
+  \end{minipage}
+  \caption{Live demonstration on the race course with the 5-point estimator. \textbf{a},~True path (green), frame-by-frame estimate (yellow) and chained estimate (red) on a point cloud of the course; this run uses a later recording than Table~\ref{tab:race} and a 0.5\,px threshold. \textbf{b},~RANSAC result at 1\,px for one image pair (green inliers, red outliers).}
+  \label{fig:race}
+\end{figure}
+
+\begin{figure}[!tbp]
+  \centering
+  \includegraphics[width=\linewidth]{bonus_race_rpe.pdf}
+  \caption{Race recording with RANSAC. \textbf{a},~True camera motion between frames. \textbf{b},~Rotation error. \textbf{c},~Translation-direction error. Lines show the median over a moving 2\,s window; bands show the middle half of the frame pairs in that window. The cross marks one failed estimate.}
+  \label{fig:racetime}
+\end{figure}
+
+\begin{figure}[!tbp]
+  \centering
+  \includegraphics[width=\linewidth]{bonus_race_summary.pdf}
+  \caption{Errors on the race recording with 95\,\% intervals. Panels and symbols as in Fig.~\ref{fig:summary}.}
+  \label{fig:racesum}
+\end{figure}
+
+
+\begin{table}[!htbp]
+  \centering\small
+  \caption{Median errors on the race recording; $< 1^\circ$: share of frame pairs.}
+  \label{tab:race}
+  \begin{tabular}{l rrr rr}
+    \toprule
+    & \multicolumn{3}{c}{With RANSAC} & \multicolumn{2}{c}{Without RANSAC} \\
+    \cmidrule(lr){2-4}\cmidrule(lr){5-6}
+    Method & rotation & $< 1^\circ$ & translation & rotation & translation \\
+    \midrule
+    5-point Nist\'er        & 0.56$^\circ$ & 75.2\,\% & 0.73 & 27.9$^\circ$ & 1.11 \\
+    8-point Longuet-Higgins & 0.56$^\circ$ & 71.5\,\% & 0.44 & 2.37$^\circ$ & 0.88 \\
+    2-point (known $R$)     & given & given & 0.58 & n/a & n/a \\
+    3-point Arun (3D--3D)   & 0.52$^\circ$ & 75.2\,\% & 0.61 & 2.17$^\circ$ & 1.17 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\section{Discussion}
+
+All estimators meet the targets of the lab handout on most frame pairs of the office
+flight:
+\begin{itemize}
+  \item 5- and 8-point, rotation below 1$^\circ$ and translation below 0.5: 99.8\,\%
+    and 89.4\,\% for 5-point, 99.97\,\% and 95.1\,\% for 8-point. The 5-point estimator
+    has the lower median translation error; the rotation errors are similar.
+  \item 2-point, translation below 0.1: 92.9\,\%.
+  \item Arun, rotation below 0.1$^\circ$ and translation below 0.1: 99.9\,\% and
+    82.3\,\%.
+\end{itemize}
+The available sensors decide which estimator to use. With depth, Arun's method gives
+accurate rotation and the true scale, which two ordinary images cannot provide. With
+a reliable gyroscope, the 2-point solver reduces the problem to two unknowns and
+gives the most accurate translation direction. With images alone, the 5-point
+estimator gives the better translation direction on a typical frame, while the 8-point estimator has fewer large
+translation errors. The inlier threshold matters too: in the office, it changed the errors much
+more than the choice between the 5- and 8-point solvers.
+
+\section{Conclusions}
+
+Minimal solvers inside RANSAC give accurate frame-to-frame motion on the office
+flight and meet all targets of the lab. Rejecting outliers is essential. Knowing the
+rotation or the depth makes estimation both more accurate and far faster than the
+5-point estimator.
+
 \renewcommand{\bibfont}{\small}
 \setlength{\bibsep}{2pt}
 \bibliographystyle{unsrtnat}
