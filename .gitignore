@@ -23,3 +23,10 @@ lab4/codex-session-lab4.md
 
 # Python
 *.pyc
+
+# lab9: raw SLAM container output (mounted as /output by run_docker_vnav.sh); the
+# trajectories that matter are copied into lab9/results/d6/
+lab9/output/
+
+# Claude Code local files (agent memory, settings)
+.claude/
