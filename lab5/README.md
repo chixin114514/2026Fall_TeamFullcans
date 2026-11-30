@@ -44,8 +44,9 @@ bash scripts/build_report.sh                                     # → report/la
 一键现场演示（在图形桌面终端中运行，无需预先启动 `roscore`）：
 
 ```bash
-bash scripts/demo_lab5.sh                         # SIFT/ORB 图像匹配 → SIFT/LK 视频 → D8 光流
-bash scripts/demo_lab5.sh --dataset smooth         # 改用 smooth 数据集
+bash scripts/demo_lab5.sh                         # SIFT/ORB 图像匹配 → 实拍三段视频 → TESSE 仿真三段视频
+bash scripts/demo_lab5.sh --dataset smooth         # 只展示 TESSE 仿真数据（也可写 --dataset tesse）
+bash scripts/demo_lab5.sh --dataset 30fps          # 只展示实拍数据
 bash scripts/demo_lab5.sh --width 1920 --height 1080 # 指定窗口尺寸
 bash scripts/demo_lab5.sh --skip-flow               # 跳过 D8
 ```
@@ -53,7 +54,10 @@ bash scripts/demo_lab5.sh --skip-flow               # 跳过 D8
 脚本自动加载工作空间，缺少编译结果或源码更新时自动编译。
 默认窗口使用桌面宽度的 85%、高度的 80%（无法检测桌面时为 1600×900），可拖动调整。
 先展示 SIFT、ORB 两组静态过程图（每组 5 张），
-随后进入 SIFT、LK、Farneback 连续视频。
+随后先播放实拍 `30fps` 数据的 SIFT、LK、Farneback 三段视频，
+再播放 TESSE 仿真 `smooth` 数据的同三项视频，默认共六段视频。
+TESSE 展示回放作业提供的 `vnav-lab5-smooth-trajectory.bag`，不需要启动实时仿真器。
+两套数据的窗口尺寸和回车切换操作一致；终端会标明当前的数据来源。
 **在图片/视频窗口或启动终端按回车**：关闭当前图片显示下一张，或停止当前视频播放下一段。
 默认不按时间切换；视频自然结束也会进入下一项。`Ctrl+C` 结束整个演示。
 `--image-seconds N`、`--seconds N` 可选用自动切换（默认都为 0）。
