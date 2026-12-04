@@ -1,8 +1,9 @@
 % Based on ReportTemplate/template.tex. Compile with scripts/build_report.sh (XeLaTeX).
 \documentclass[12pt,a4paper,twoside]{article}
 
-\newcommand{\studentname}{Team Fullcans}
-\newcommand{\reportdate}{20 November 2026}
+\newcommand{\studentname}{Xie Boyang}
+\newcommand{\studentnumber}{24020036030}
+\newcommand{\labgroup}{Team Fullcans}
 
 \usepackage[a4paper,left=25mm,right=25mm,bottom=25mm,top=25mm]{geometry}
 \usepackage{amsmath,amssymb}
@@ -44,8 +45,8 @@ ORB-SLAM3, Kimera-VIO and LDSO}
 
 \setlength{\parindent}{0em}
 \setlength{\parskip}{0.5em}
-\author{\studentname}
-\date{Report date: \reportdate.}
+\author{\small Name: \studentname\\[0.4em]\small Student Number: \studentnumber\\[0.4em]\small Group: \labgroup\\[0.4em]\small Code: \url{https://github.com/chixin114514/2026Fall_TeamFullcans/tree/main/lab9}}
+\date{}
 \renewcommand\abstractname{Summary}
 
 \pagestyle{fancy}
@@ -81,7 +82,13 @@ Simultaneous localisation and mapping (SLAM) estimates a robot's path and a map 
 surroundings at the same time. The lab has five individual exercises on SLAM theory (Deliverables
 1 to 5, of which 4 and 5 are optional) and a team comparison of open-source systems on recorded
 drone data (Deliverable 6 and the optional Deliverable 7). The report is submitted by
-\studentname.
+\labgroup.
+
+\textit{My responsibility: ground-truth alignment and error evaluation}
+(\cref{sec:setup,sec:d6b}). The core tasks are aligning each estimated trajectory with the ground
+truth, the reference trajectory recorded with the dataset, by a rigid-body transform in $\SE$
+(rotation and translation); computing the absolute trajectory error (ATE) and its root mean square
+(RMSE); and comparing the estimated trajectories with the true one.
 
 The following terms are used throughout.
 \begin{description}[style=nextline,leftmargin=1.5em]
@@ -378,12 +385,31 @@ LDSO~\cite{gao2018ldso} & left camera & keyframes &
 \caption{The compared systems. LDSO is used in Deliverable 7.}\label{tab:systems}
 \end{table}
 
-ORB-SLAM3 and Kimera-VIO ran in the lab's Docker containers (packaged software environments) over
-the full sequence. ORB-SLAM3 used its default EuRoC settings. Kimera-VIO used the lab parameters
-and skipped the opening frames, as set by the launch script. We used a fixed 2023 version of
-Kimera-VIO because the code branch named in the lab no longer exists. Its file reader also needs a
-header line that the EuRoC sensor settings files lack, so we added the line to a copy of the
-dataset.
+\textbf{Docker environment.} ORB-SLAM3 and Kimera-VIO run in Docker containers (packaged software
+environments). We built the two images from the lab's Dockerfiles, \texttt{orbslam:latest} and
+\texttt{kimera:latest}, one after the other because each build takes over ten minutes.
+\begin{itemize}
+\item Both images start from Ubuntu 20.04. The ORB-SLAM3 image compiles OpenCV 4.4.0 and Pangolin
+  (the viewer library) v0.6 and applies the lab's patch to ORB-SLAM3.
+\item The Kimera-VIO image compiles GTSAM 4.2 (the optimisation library), OpenGV, DBoW2 and
+  Kimera-RPGO. The code branch named in the lab no longer exists, so we pinned Kimera-VIO to the
+  1 March 2023 commit whose EuRoC parameters match the lab's parameter folder.
+\item Our working environment is itself a container, so the containers are started through the
+  host's Docker service with the dataset and parameter folders mounted at host paths.
+\end{itemize}
+Both systems ran over the full sequence. ORB-SLAM3 used its default EuRoC settings. Kimera-VIO used
+the lab parameters and skipped the opening frames, as set by the launch script. Its file reader
+also needs a header line that the EuRoC sensor settings files lack, so we added the line to a copy
+of the dataset.
+
+\textbf{Timestamp fix.} ORB-SLAM3 saves each pose time in nanoseconds (for example
+$1403636579963555584$), but the TUM trajectory format used by evo and the ground truth use seconds
+($1.4036\times10^{9}$). With the raw file no pose lies within 10\,ms of a ground-truth time.
+The lab script \texttt{fix\_timestamps.py} divides the ORB-SLAM3 times by $10^{9}$ and writes a TUM
+file. It also converts the Kimera-VIO output, which is in EuRoC CSV format, to the TUM format, and
+we converted the ground truth to TUM with evo. After the fix, all but 40 of the 3,678 ORB-SLAM3
+poses and 5 of the 818 Kimera-VIO poses have a ground-truth time within 10\,ms, and the unmatched
+poses are left out of the comparison.
 
 We evaluated the trajectories with the tool evo~\cite{grupp2017evo}, matching each estimated pose
 to the ground truth within 10\,ms. Alignment finds the rotation and translation (an $\SE$
